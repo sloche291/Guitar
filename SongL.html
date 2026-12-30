@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Tap Songs</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0F1F1E;color:#EEF3F0;font:17px/1.4 system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 18px 60px}
+h1{font-size:34px;line-height:1.05;margin:0}
+h2{font-size:20px;margin:22px 0 8px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{min-height:48px;border:0;border-radius:14px;padding:0 16px;font-weight:600;background:#1A302E;color:#EEF3F0}
+button.main{background:#F2D9A6;color:#1D1A12}
+button.line{background:transparent;border:1px solid #5B7874}
+button.bad{background:transparent;color:#FFB59E}
+button:disabled{opacity:.45}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.row>.grow{flex:1;min-width:0}
+.stack{display:grid;gap:10px}
+.card{background:#F2D9A6;color:#1D1A12;border-radius:20px;padding:18px;margin:18px 0}
+.card .name{font-size:30px;font-weight:700;line-height:1.1;overflow-wrap:anywhere}
+.card .small{color:#54451F;font-size:15px}
+.knobs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.bar{height:8px;border-radius:4px;background:#D3B878;overflow:hidden;margin:5px 0}
+.bar i{display:block;height:100%;background:#1D1A12}
+.song{border-bottom:1px solid #263B39}
+.song .go{background:transparent;text-align:left;padding:12px 0;min-height:72px;border-radius:0}
+.song b{display:block;font-size:22px;line-height:1.15;overflow-wrap:anywhere}
+.song span,.hint{color:#A9BDB8;font-size:15px;font-weight:400}
+.song.on b{color:#F2D9A6}
+.seg{display:flex;gap:8px;margin-bottom:12px}
+.seg button{flex:1;padding:0 6px;background:transparent;border:2px solid #3C5653}
+.seg button[aria-pressed=true]{border-color:#F2D9A6}
+label{display:block;margin:0 0 10px}
+label .row span:last-child{color:#F2D9A6;font-weight:600}
+input[type=range]{width:100%;height:38px;margin:0;accent-color:#F2D9A6}
+input[type=text],textarea{width:100%;padding:12px;border:1px solid #5B7874;border-radius:12px;background:#1A302E}
+input[type=text]{font-size:22px;font-weight:600}
+textarea{height:180px}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:16px;background:#1A302E;margin-bottom:18px}
+.tabs button{background:transparent}.tabs button[aria-pressed=true]{background:#EEF3F0;color:#0F1F1E}
+.tracks{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.track{text-align:left;padding:12px 14px;min-height:84px;border:2px solid #3C5653;background:transparent;overflow-wrap:anywhere}
+.track[aria-pressed=true]{background:#F2D9A6;color:#1D1A12;border-color:#F2D9A6}
+.track small{display:block;font-size:14px;font-weight:400;opacity:.85}
+select{width:100%;min-height:48px;padding:0 12px;border:1px solid #5B7874;border-radius:12px;background:#1A302E}
+.switch{display:flex;justify-content:space-between;align-items:center;min-height:52px;border-bottom:1px solid #263B39;margin:0}
+.switch input{width:26px;height:26px;accent-color:#F2D9A6}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<nav class="tabs" id="tabs"><button id="tabsongs">Songs</button><button id="tabloop">Looper</button></nav>
+<section id="home">
+  <div class="row"><h1>Songs</h1><button id="connect" class="line">Connect</button></div>
+  <div class="card" role="status">
+    <div class="small" id="status">Close TAG Remote, then tap Connect.</div>
+    <div class="name" id="now">No song yet</div>
+    <div class="knobs" id="knobs"></div>
+    <div class="small" id="knobhint"></div>
+  </div>
+  <div id="list"></div>
+  <div class="stack" style="margin-top:18px">
+    <button id="grab" class="main" disabled>Save the guitar's current sound</button>
+    <button id="paste" class="line">Paste settings</button>
+    <button id="backup" class="line">Back up or restore</button>
+  </div>
+</section>
+
+<section id="loop" hidden>
+  <h1>Looper</h1>
+  <p class="hint" id="loopstatus" role="status" style="margin:10px 0 0"></p>
+  <div class="tracks" id="tracks"></div>
+  <div id="trackbox" class="stack">
+    <h2 id="trackhead" style="margin:6px 0 0"></h2>
+    <label style="margin:0">Track name<input type="text" id="trackname" placeholder="Give this track a name"></label>
+    <label style="margin:0">Load a demo onto this track<select id="demo"></select></label>
+    <button id="load" class="line">Load demo</button>
+    <button id="clear" class="bad">Clear this track</button>
+  </div>
+  <h2>Looper settings</h2>
+  <div id="switches"></div>
+</section>
+
+<section id="edit" hidden>
+  <div class="row" style="margin-bottom:14px"><button class="line" id="cancel">Cancel</button><button class="bad" id="remove">Delete</button></div>
+  <label>Song name<input type="text" id="name"></label>
+  <div id="fx"></div>
+  <h2>Loop track</h2>
+  <label>Also switch the looper to<select id="songtrack"></select></label>
+  <p class="hint" id="editstatus" role="status"></p>
+  <div class="row"><button class="line grow" id="try">Try on guitar</button><button class="main grow" id="save">Save</button></div>
+</section>
+
+<section id="text" hidden>
+  <div class="row" style="margin-bottom:14px"><h1 id="texttitle"></h1><button class="line" id="textcancel">Close</button></div>
+  <p class="hint" id="texthint"></p>
+  <textarea id="textbox" aria-label="Settings text"></textarea>
+  <p id="textstatus" role="status"></p>
+  <div class="stack"><button class="main" id="textok"></button><button class="line" id="textcopy">Copy</button></div>
+</section>
+</main>
+<script>
+"use strict";
+const SERVICE = "03b80e5a-ede8-4b33-a751-6ce34ec4c700", SLOT = "7772e5db-3868-4112-a1a9-f2669d106bf3";
+const $ = (id) => document.getElementById(id);
+
+// ---- What each number means. Limits are the ones TAG Remote itself used. ----
+// p: [number, name, lowest, highest, unit, starting value]
+const FX = [
+  { name: "Chorus", type: 0, knob: 12, kinds: [
+    { name: "Double detune", p: [[2, "Cents down", -20, 0, "cents", -4], [1, "Cents up", 0, 20, "cents", 7], [3, "Tone", 2000, 20000, "Hz", 4800]] },
+    { name: "4 Voice", p: [[4, "Setting 1", 0, 1, "%", 0.4138], [5, "Setting 2", 100, 1000, "", 559.3], [6, "Voices", 2, 4, "whole", 4], [7, "Setting 4", 0.01, 1.97, "", 0.01]] }] },
+  { name: "Delay", type: 8, knob: 13, kinds: [
+    { name: "Simple", p: [[9, "Time", 0, 8, "s", 0.35], [10, "Feedback", 0, 1, "%", 0.35], [11, "Low cut", 80, 500, "Hz", 350]] },
+    { name: "Analog", p: [[13, "Time", 0, 2.5, "s", 0.35], [15, "Feedback", 0, 1, "%", 0.35], [14, "Bass", 0, 1, "%", 0.63], [16, "Treble", 0, 1, "%", 0.35]] }] },
+  { name: "Reverb", type: 17, knob: 14, kinds: [
+    { name: "Hall", p: [[18, "Decay", 1.5, 20, "s", 3.5], [19, "Tone", 500, 15000, "Hz", 4766], [20, "Predelay", 0, 0.2, "s", 0.041]] },
+    { name: "Room", p: [[21, "Decay", 0.6, 3, "s", 2.05], [22, "Tone", 1000, 15000, "Hz", 7678], [23, "Predelay", 0, 0.1, "s", 0.055]] },
+    { name: "Plate", p: [[24, "Decay", 0.6, 15, "s", 8.3], [25, "Tone", 1000, 15000, "Hz", 7984], [26, "Predelay", 0, 0.1, "s", 0.1]] }] }
+];
+const WHOLE = new Set([0, 1, 2, 6, 8, 17]);
+const LIMITS = {}; for (const f of FX) { LIMITS[f.type] = [0, f.kinds.length - 1]; for (const k of f.kinds) for (const p of k.p) LIMITS[p[0]] = [p[2], p[3]]; }
+const blank = () => { const v = {}; for (const f of FX) { v[f.type] = 0; for (const k of f.kinds) for (const p of k.p) v[p[0]] = p[5]; } return v; };
+const clamp = (c, x) => { const [a, b] = LIMITS[c]; x = Math.min(b, Math.max(a, Number(x))); return WHOLE.has(c) ? Math.round(x) : x; };
+const active = (v) => FX.flatMap((f) => [f.type, ...f.kinds[v[f.type]].p.map((p) => p[0])]);
+const show = (p, x) => p[4] === "%" ? Math.round(x * 100) + " %" : p[4] === "Hz" ? (x >= 1000 ? (x / 1000).toFixed(1) + " kHz" : Math.round(x) + " Hz") : p[4] === "cents" ? String(Math.abs(Math.round(x))) : p[4] === "whole" ? String(x) : p[4] === "s" ? (x < 0.3 ? x.toFixed(3) : x.toFixed(2)) + " s" : x < 10 ? x.toFixed(2) : String(Math.round(x));
+
+// ---- Looper ----
+const DEMOS = ["Strum (D major)", "Strum (A minor)", "Arpeggio (C major)", "Percussive style (E major)", "Jazz (C major)", "Bossa (D major)", "Neo-soul (A minor)", "Percussive rhythm", "Percussive harmonics (E minor)", "Morning stroll (E major)"];
+// [number, kind, name, what it does]
+const SWITCHES = [[10, 3, "Direct overdub", "Go straight to overdubbing after recording"], [7, 3, "Tap sensor", "Use taps on the guitar's body"], [9, 2, "Tap to overdub", "Tap instead of pressing Reverb"], [11, 2, "Blue light for recording", "Instead of red"]];
+const CAN_CHANGE = new Set([7, 8, 9, 10, 11, 58]); for (let i = 26; i <= 35; i++) CAN_CHANGE.add(i);
+const tracks = Array.from({ length: 10 }, () => ({ demo: 0, own: false }));
+let current = 0, switches = {}, loopKnown = false, trackNames = {};
+try { trackNames = JSON.parse(localStorage.getItem("one-tap-tracks")) || {}; } catch (e) { trackNames = {}; }
+const trackLabel = (n) => trackNames[n] || (tracks[n - 1].own ? "My recording" : tracks[n - 1].demo ? DEMOS[tracks[n - 1].demo - 1] || "Demo" : "Empty");
+
+// ---- Saved songs ----
+const KEY = "one-tap-songs";
+let songs = [], live = {}, activeId = null, draft = null, busy = false;
+try { songs = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { songs = []; }
+// Earlier versions listened to the wrong knobs. Repair the safety copy: keep delay and reverb, forget chorus.
+for (const s of songs) if (s.fixed !== 2) { const k = s.knobs; if (s.name === "My starting sound" && k) s.knobs = [null, k[1], s.fixed === 1 ? k[0] : k[2]]; s.fixed = 2; }
+function store() { try { localStorage.setItem(KEY, JSON.stringify(songs)); return true; } catch (e) { say("Couldn't save on this phone. Use Back up."); return false; } }
+const say = (t) => { $("status").textContent = t; $("editstatus").textContent = t; $("loopstatus").textContent = t; };
+
+// ---- Messages ----
+let slot = null, count = [0, 0], incoming = null, waiting = null;
+const word = (x) => { const v = new DataView(new ArrayBuffer(4)); v.setUint32(0, x, true); return [...new Uint8Array(v.buffer)]; };
+const real = (x) => { const v = new DataView(new ArrayBuffer(4)); v.setFloat32(0, x, true); return [...new Uint8Array(v.buffer)]; };
+function encode(raw) { const out = []; for (let i = 0; i < raw.length; i += 7) { let high = 0; const low = []; for (let k = 0; k < 7; k++) { const x = raw[i + k] || 0; if (x & 128) high |= 1 << (6 - k); low.push(x & 127); } out.push(high, ...low); } return out; }
+function decode(c) { const out = []; for (let i = 0; i < c.length; i += 8) for (let k = 0; k < 7 && i + k + 1 < c.length; k++) out.push(c[i + k + 1] | ((c[i] >> (6 - k)) & 1 ? 128 : 0)); return out; }
+function frame(group, raw) { const last = raw.length - 1, n = count[group]; count[group] = (n + 1) & 127; return [0x80, 0xF0, 0, 1, 0x0C, 0x27, 0, 0x4D, group, n, 0, last >> 4, last & 15, ...encode(raw), 0x80, 0xF7]; }
+function received(e) {
+  const d = e.target.value;
+  for (let i = 1; i < d.byteLength; i++) {
+    const x = d.getUint8(i);
+    if (x === 0xF0) incoming = [];
+    else if (x === 0xF7) { if (incoming) finished(incoming); incoming = null; }
+    else if (x < 128 && incoming) incoming.push(x);
+  }
+}
+function value(v, at) { const t = v.getUint32(at, true); return t === 4 ? v.getFloat32(at + 4, true) : v.getInt32(at + 4, true); }
+function finished(m) {
+  if (m.length < 12 || m[2] !== 0x0C || m[5] !== 0x4D || m[8] !== 0) return;
+  const p = decode(m.slice(11)).slice(0, m[9] * 16 + m[10] + 1);
+  if (p.length < 8) return;
+  const v = new DataView(new Uint8Array(p).buffer), op = v.getUint32(0, true);
+  if (op === 6 && p.length >= 20) {
+    const c = v.getUint32(8, true), x = value(v, 12);
+    if (c === 59 || c === 60) {            // looper: track number in the high byte, contents in the low byte
+      const n = x >> 8; if (n >= 1 && n <= 10) { current = n; if (c === 59) tracks[n - 1].own = !!(x & 255); else tracks[n - 1].demo = x & 255; drawLoop(); }
+    } else { live[c] = x; knobs(); }       // a knob was turned
+  }
+  if (op === 1 && waiting && waiting.group === m[6]) { const w = waiting; waiting = null; clearTimeout(w.timer); w.ok(v); }
+}
+// One question at a time, so the heartbeat never mixes with a song being sent.
+let line = Promise.resolve();
+function ask(group, op, body) { const mine = line.then(() => askNow(group, op, body)); line = mine.catch(() => {}); return mine; }
+async function askNow(group, op, body) {
+  if (!slot) throw new Error("The guitar isn't connected.");
+  const answer = new Promise((ok) => { const w = { group, ok, timer: 0 }; w.timer = setTimeout(() => { if (waiting === w) { waiting = null; ok(null); } }, 1500); waiting = w; });
+  const b = [0x80, ...frame(group, [...word(op), ...word(body ? body.length : 0)])];
+  if (body) b.push(...frame(group, body));
+  await slot.writeValueWithoutResponse(new Uint8Array(b));
+  return answer;
+}
+async function read(op, code) {
+  const v = await ask(0, op, word(code));
+  if (!v) throw new Error("The guitar didn't answer.");
+  return v.byteLength >= 20 && v.getUint32(8, true) === 0 ? value(v, 12) : undefined;
+}
+async function change(code, x) {
+  x = clamp(code, x);
+  const v = await ask(0, 12, [...word(code), ...word(WHOLE.has(code) ? 2 : 4), ...(WHOLE.has(code) ? word(x) : real(x))]);
+  if (!v) throw new Error("The guitar didn't answer.");
+  if (v.byteLength < 12 || v.getUint32(8, true) !== 0) throw new Error("The guitar refused setting " + code + ".");
+}
+async function setSystem(code, kind, x) {
+  if (!CAN_CHANGE.has(code)) throw new Error("That setting can't be changed here.");
+  const v = await ask(0, 14, [...word(code), ...word(kind), ...word(x)]);
+  if (!v) throw new Error("The guitar didn't answer.");
+  if (v.byteLength < 12 || v.getUint32(8, true) !== 0) throw new Error("The guitar refused that change.");
+}
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function readLoop() {
+  current = await read(13, 8);
+  for (let i = 0; i < 10; i++) { tracks[i].demo = await read(13, 61 + i) || 0; tracks[i].own = !!await read(13, 71 + i); }
+  for (const s of SWITCHES) switches[s[0]] = await read(13, s[0]);
+  loopKnown = true; drawLoop();
+}
+async function setTrack(n) {
+  await setSystem(8, 2, n); await pause(350);
+  current = await read(13, 8);
+  if (current !== n) throw new Error("The guitar stayed on track " + current + ".");
+}
+async function readSound() {
+  const v = blank();
+  for (const f of FX) { const t = await read(11, f.type); if (t === undefined || !f.kinds[t]) throw new Error("Couldn't read " + f.name + "."); v[f.type] = t; }
+  for (const c of active(v)) { const x = await read(11, c); if (x === undefined) throw new Error("Couldn't read setting " + c + "."); v[c] = x; }
+  return v;
+}
+async function sendSound(v) {
+  for (const c of active(v)) await change(c, v[c]);          // each type goes before its own settings
+  const wrong = [];
+  for (const c of active(v)) { const want = clamp(c, v[c]), got = await read(11, c); if (got === undefined || Math.abs(got - want) > Math.max(0.001, Math.abs(want) * 0.001)) wrong.push(c); }
+  return wrong;
+}
+async function job(text, work) {
+  if (busy) return;
+  busy = true; buttons(); say(text);
+  try { await work(); } catch (e) { say(e.message); }
+  busy = false; buttons();
+}
+
+// ---- Screens ----
+function buttons() {
+  $("grab").disabled = $("try").disabled = !slot || busy; $("connect").disabled = busy;
+  $("connect").textContent = slot ? "Connected" : "Connect";
+  document.querySelectorAll("#loop button, #loop select, #switches input").forEach((b) => { b.disabled = busy || !slot || !loopKnown; });
+  document.querySelectorAll(".go").forEach((b) => { b.disabled = busy; });
+}
+function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+const summary = (v) => FX.map((f) => f.kinds[v[f.type]].name + " " + f.name.toLowerCase()).join(", ");
+function screen(id) {
+  for (const s of ["home", "loop", "edit", "text"]) $(s).hidden = s !== id;
+  $("tabs").hidden = id === "edit" || id === "text";
+  $("tabsongs").setAttribute("aria-pressed", id === "home"); $("tabloop").setAttribute("aria-pressed", id === "loop");
+}
+function home() {
+  screen("home");
+  const now = songs.find((s) => s.id === activeId);
+  $("now").textContent = now ? now.name : songs.length ? "Pick a song" : "No song yet";
+  $("list").replaceChildren(...songs.map((s) => el("div", { className: "song row" + (s.id === activeId ? " on" : "") },
+    el("button", { className: "go grow", onclick: () => play(s) }, el("b", { textContent: s.name }), el("span", { textContent: summary(s.v) + (s.track ? ". Track " + s.track + ": " + (loopKnown || trackNames[s.track] ? trackLabel(s.track) : "loop") : "") })),
+    el("button", { className: "line", textContent: "Edit", ariaLabel: "Edit " + s.name, onclick: () => edit(s) }))));
+  knobs(); buttons();
+}
+function knobs() {
+  const now = songs.find((s) => s.id === activeId), k = now && now.knobs;
+  $("knobs").replaceChildren(...FX.map((f, i) => {
+    const x = live[f.knob], bar = el("i"); bar.style.width = Math.round((x || 0) * 100) + "%";
+    return el("div", {}, el("strong", { textContent: f.name }), el("div", { className: "bar" }, bar),
+      el("div", { className: "small", textContent: (x === undefined ? "" : "Now " + Math.round(x * 100)) + (k && k[i] != null ? (x === undefined ? "" : ", ") + "set to " + Math.round(k[i] * 100) : "") }));
+  }));
+  $("knobhint").textContent = k && k.some((x) => x != null) ? "Turn the guitar's knobs to the “set to” numbers." : "";
+}
+function play(s) {
+  if (!slot) { say("Tap Connect first."); return; }
+  job("Sending “" + s.name + "”…", async () => {
+    activeId = null; const wrong = await sendSound(s.v);
+    if (s.track) await setTrack(s.track);
+    activeId = s.id; home();
+    say(wrong.length ? "Sent, but the guitar shows a different value for setting " + wrong.join(", ") + "." : "On your guitar now. Checked." + (s.track ? " Looper is on track " + s.track + "." : ""));
+  });
+}
+function edit(s) {
+  draft = JSON.parse(JSON.stringify(s));
+  screen("edit");
+  $("name").value = draft.name;
+  $("songtrack").replaceChildren(el("option", { value: 0, textContent: "Don't change the track" }), ...tracks.map((_, i) => el("option", { value: i + 1, textContent: "Track " + (i + 1) + (loopKnown || trackNames[i + 1] ? ": " + trackLabel(i + 1) : "") })));
+  $("songtrack").value = draft.track || 0; $("editstatus").textContent = ""; drawFx(); buttons(); scrollTo(0, 0);
+}
+function drawFx() {
+  $("fx").replaceChildren(...FX.map((f, i) => {
+    const kind = f.kinds[draft.v[f.type]];
+    const seg = el("div", { className: "seg" }, ...f.kinds.map((k, n) => { const b = el("button", { textContent: k.name, onclick: () => { draft.v[f.type] = n; drawFx(); } }); b.setAttribute("aria-pressed", n === draft.v[f.type]); return b; }));
+    const slider = (name, lo, hi, x, text, set) => {
+      const out = el("span", { textContent: text(x) }), r = el("input", { type: "range", min: 0, max: 1000 });
+      r.value = Math.round((x - lo) / (hi - lo) * 1000);
+      r.oninput = () => { const y = lo + (hi - lo) * r.value / 1000; out.textContent = text(set(y)); };
+      return el("label", {}, el("div", { className: "row" }, el("span", { textContent: name }), out), r);
+    };
+    // "Cents down" is stored as a negative number, so its slider runs the other way.
+    const rows = kind.p.map((p) => p[0] === 2 ? slider(p[1], 0, 20, -draft.v[2], (x) => String(Math.abs(Math.round(x))), (y) => -(draft.v[2] = clamp(2, -y)))
+      : slider(p[1], p[2], p[3], draft.v[p[0]], (x) => show(p, x), (y) => (draft.v[p[0]] = clamp(p[0], y))));
+    draft.knobs = draft.knobs || [null, null, null];
+    rows.push(slider("Knob reminder", 0, 1, draft.knobs[i] || 0, (x) => draft.knobs[i] == null ? "none" : Math.round(x * 100) + " %", (y) => (draft.knobs[i] = y)));
+    return el("div", {}, el("h2", { textContent: f.name }), seg, ...rows);
+  }));
+}
+$("cancel").onclick = home;
+$("songtrack").onchange = () => { draft.track = Number($("songtrack").value); };
+
+// ---- Looper screen ----
+function drawLoop() {
+  $("tracks").replaceChildren(...tracks.map((x, i) => {
+    const n = i + 1, kind = x.own ? "Recording" : x.demo ? "Demo" : "Empty", label = loopKnown || trackNames[n] ? trackLabel(n) : "";
+    const b = el("button", { className: "track", onclick: () => job("Switching to track " + n + "…", async () => { await setTrack(n); say("Track " + n + " is ready. Press play on the guitar."); drawLoop(); }) },
+      el("span", { textContent: n + (label && label !== "Empty" ? "  " + label : "") }), el("small", { textContent: loopKnown ? kind : "" }));
+    b.setAttribute("aria-pressed", n === current); return b;
+  }));
+  $("trackbox").hidden = !current;
+  $("trackhead").textContent = "Track " + current;
+  if (document.activeElement !== $("trackname")) $("trackname").value = trackNames[current] || "";
+  $("switches").replaceChildren(...SWITCHES.map((s) => {
+    const box = el("input", { type: "checkbox", checked: !!switches[s[0]] });
+    box.onchange = () => job("Changing…", async () => { try { await setSystem(s[0], s[1], box.checked ? 1 : 0); } finally { switches[s[0]] = await read(13, s[0]); drawLoop(); } say(s[2] + " is " + (switches[s[0]] ? "on." : "off.")); });
+    return el("label", { className: "switch" }, el("span", {}, s[2], el("br"), el("span", { className: "hint", textContent: s[3] })), box);
+  }));
+  buttons();
+}
+$("demo").replaceChildren(...DEMOS.map((d, i) => el("option", { value: i, textContent: d })));
+function storeNames() { try { localStorage.setItem("one-tap-tracks", JSON.stringify(trackNames)); } catch (e) { say("Couldn't save the name on this phone."); } }
+$("trackname").onchange = () => { const x = $("trackname").value.trim(); if (x) trackNames[current] = x; else delete trackNames[current]; storeNames(); drawLoop(); };
+$("load").onclick = () => {
+  const n = current, d = Number($("demo").value), x = tracks[n - 1];
+  if ((x.own || x.demo) && !confirm("Track " + n + " already has “" + trackLabel(n) + "”. Load “" + DEMOS[d] + "” over it?")) return;
+  job("Loading “" + DEMOS[d] + "”…", async () => {
+    if (await read(13, 8) !== n) throw new Error("The guitar changed tracks, so nothing was loaded. Try again.");
+    await setSystem(26 + d, 2, d); await pause(900); await readLoop();
+    if (tracks[n - 1].demo !== d + 1) throw new Error("The guitar didn't load that demo.");
+    delete trackNames[n]; storeNames(); drawLoop(); say("“" + DEMOS[d] + "” is on track " + n + ". Press play on the guitar.");
+  });
+};
+$("clear").onclick = () => {
+  const n = current; if (!tracks[n - 1].own && !tracks[n - 1].demo) { say("Track " + n + " is already empty."); return; }
+  if (!confirm("Clear “" + trackLabel(n) + "” from track " + n + "? You may not be able to get it back.")) return;
+  job("Clearing…", async () => {
+    if (await read(13, 8) !== n) throw new Error("The guitar changed tracks, so nothing was cleared. Try again.");
+    await setSystem(58, 2, 1); await pause(900); await readLoop();
+    if (tracks[n - 1].own || tracks[n - 1].demo) throw new Error("The guitar kept what's on this track. To delete your own recording, stop it and hold Chorus on the guitar.");
+    delete trackNames[n]; storeNames(); drawLoop(); say("Track " + n + " is empty.");
+  });
+};
+$("tabsongs").onclick = home;
+$("tabloop").onclick = () => { screen("loop"); drawLoop(); if (!slot) say("Go to Songs and tap Connect first."); else if (!busy) job("Reading the looper…", async () => { await readLoop(); say("Tap a track to switch to it."); }); };
+$("try").onclick = () => job("Sending…", async () => { activeId = null; const w = await sendSound(draft.v); say(w.length ? "Sent, but setting " + w.join(", ") + " looks different." : "On your guitar now. Not saved yet."); });
+$("save").onclick = () => { draft.name = $("name").value.trim() || "Untitled"; const i = songs.findIndex((s) => s.id === draft.id); if (i < 0) songs.push(draft); else songs[i] = draft; if (activeId === draft.id) activeId = null; say("Saved. Tap the song to send it."); store(); home(); };
+$("remove").onclick = () => { if (!confirm("Delete “" + draft.name + "”?")) return; songs = songs.filter((s) => s.id !== draft.id); say("Deleted."); store(); home(); };
+const make = (name, v, k) => ({ fixed: 2, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, v, knobs: k || [null, null, null], track: 0 });
+const liveKnobs = () => FX.map((f) => live[f.knob] === undefined ? null : live[f.knob]);
+$("grab").onclick = () => job("Reading the guitar…", async () => { const s = make("New song", await readSound(), liveKnobs()); say("Name it, then tap Save."); edit(s); });
+
+// ---- Paste, backup ----
+function parse(text) {
+  const v = blank(), k = [null, null, null], problems = []; let name = "", found = 0, track = 0;
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\W*(song|chorus|delay|reverb|track)\W*:\s*(.+)$/i); if (!m) continue;
+    if (/song/i.test(m[1])) { name = m[2].trim(); continue; }
+    if (/track/i.test(m[1])) { const n = parseInt(m[2], 10); if (n >= 1 && n <= 10) track = n; else problems.push("Track must be 1 to 10"); continue; }
+    const i = FX.findIndex((f) => f.name.toLowerCase() === m[1].toLowerCase()), f = FX[i]; found++;
+    const parts = m[2].split(","), t = f.kinds.findIndex((x) => x.name.toLowerCase().replace(/\W/g, "") === parts[0].toLowerCase().replace(/\W/g, ""));
+    if (t < 0) { problems.push(f.name + ": start with " + f.kinds.map((x) => x.name).join(" or ")); continue; }
+    v[f.type] = t;
+    for (const part of parts.slice(1)) {
+      const q = part.trim().match(/^(.*?)[\s=]+(-?\d+(?:\.\d+)?)\s*(khz|hz|ms|secs?|s|%|cents)?$/i);
+      if (!q) { problems.push("Couldn't read “" + part.trim() + "”"); continue; }
+      const key = q[1].toLowerCase().replace(/[\s-]/g, ""); let x = Number(q[2]); const u = (q[3] || "").toLowerCase();
+      if (key === "knob") { k[i] = Math.min(1, Math.max(0, x / 100)); continue; }
+      const p = f.kinds[t].p.find((y) => y[1].toLowerCase().replace(/\s/g, "") === key);
+      if (!p) { problems.push(f.name + " has no “" + q[1].trim() + "”"); continue; }
+      if (u === "khz") x *= 1000; if (u === "ms") x /= 1000; if (p[4] === "%") x /= 100; if (p[0] === 2) x = -Math.abs(x);
+      const y = clamp(p[0], x); if (Math.abs(y - x) > 0.51 * (WHOLE.has(p[0]) ? 1 : 0) + 1e-9) problems.push(p[1] + " was moved to " + show(p, y) + ", the limit");
+      v[p[0]] = y;
+    }
+  }
+  if (!name) problems.unshift("Add a line like “Song: My song”");
+  return { ok: !!name && found > 0, song: Object.assign(make(name, v, k), { track }), problems };
+}
+let mode = "";
+function text(m) {
+  mode = m; screen("text");
+  $("texttitle").textContent = m === "paste" ? "Paste settings" : "Back up";
+  $("texthint").textContent = m === "paste" ? "Paste the settings Claude gave you. Anything left out uses a normal starting value." : "Copy this text and keep it in Notes. To restore, paste a backup here and tap Restore.";
+  $("textbox").value = m === "paste" ? "" : JSON.stringify({ songs, tracks: trackNames });
+  $("textok").textContent = m === "paste" ? "Check and edit" : "Restore from this text"; $("textcopy").hidden = m === "paste"; $("textstatus").textContent = "";
+}
+$("paste").onclick = () => text("paste"); $("backup").onclick = () => text("backup"); $("textcancel").onclick = home;
+$("textcopy").onclick = async () => { try { await navigator.clipboard.writeText($("textbox").value); $("textstatus").textContent = "Copied."; } catch (e) { $("textbox").select(); $("textstatus").textContent = "Press and hold the text to copy it."; } };
+$("textok").onclick = () => {
+  if (mode === "paste") { const r = parse($("textbox").value); if (!r.ok) { $("textstatus").textContent = r.problems.join(". ") || "Add at least one effect line."; return; } edit(r.song); $("editstatus").textContent = r.problems.length ? "Check: " + r.problems.join(". ") : "Looks good. Save it, or try it first."; return; }
+  try {
+    const all = JSON.parse($("textbox").value), list = Array.isArray(all) ? all : all.songs; if (!Array.isArray(list)) throw 0;
+    const clean = list.map((s) => { const v = blank(); for (const c in v) if (Number.isFinite(s.v[c])) v[c] = clamp(Number(c), s.v[c]); return Object.assign(make(String(s.name), v, Array.isArray(s.knobs) ? [0, 1, 2].map((i) => Number.isFinite(s.knobs[i]) ? s.knobs[i] : null) : null), { track: s.track >= 1 && s.track <= 10 ? Math.round(s.track) : 0 }); });
+    if (!confirm("Replace your " + songs.length + " songs with " + clean.length + " from this backup?")) return;
+    songs = clean; activeId = null; store();
+    if (all.tracks && typeof all.tracks === "object") { trackNames = {}; for (let i = 1; i <= 10; i++) if (all.tracks[i]) trackNames[i] = String(all.tracks[i]); storeNames(); } say("Restored."); home();
+  } catch (e) { $("textstatus").textContent = "That doesn't look like a backup."; }
+};
+
+// ---- Heartbeat: TAG Remote sends one every 5 seconds, and the guitar goes quiet without it ----
+let beating = false, missed = 0;
+async function beat() {
+  if (!slot || busy || beating) return;
+  beating = true;
+  try {
+    if (await ask(0, 1)) {
+      if (missed >= 2) say("The guitar is answering again.");
+      missed = 0;
+      for (const f of FX) { if (busy) break; const x = await read(13, f.knob); if (x !== undefined) live[f.knob] = x; }
+      knobs();
+    } else if (++missed === 2) say("The guitar stopped answering. Turn it off and on, then tap Connect.");
+  } catch (e) { missed++; }
+  beating = false;
+}
+setInterval(beat, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) beat(); });
+
+// ---- Connect ----
+$("connect").onclick = () => job("Choose EDITOR TAG3C from the list.", async () => {
+  if (slot) { say("Already connected."); return; }
+  if (!navigator.bluetooth) throw new Error("This browser can't use Bluetooth. Open this page in Bluefy.");
+  const d = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+  d.addEventListener("gattserverdisconnected", () => { slot = null; live = {}; activeId = null; loopKnown = false; say("Guitar disconnected. Tap Connect."); knobs(); buttons(); });
+  say("Connecting…");
+  const service = await (await d.gatt.connect()).getPrimaryService(SERVICE), c = await service.getCharacteristic(SLOT);
+  await c.startNotifications(); c.addEventListener("characteristicvaluechanged", received);
+  slot = c; count = [0, 0]; missed = 0;
+  try {
+    // The same three opening messages TAG Remote sends.
+    if (!await ask(0, 1)) throw new Error("Connected, but the guitar didn't answer. Turn it off and on, then try again.");
+    await ask(1, 1); await ask(0, 15);
+    for (const f of FX) { const x = await read(13, f.knob); if (x !== undefined) live[f.knob] = x; }
+    await readLoop();
+    if (!songs.length) { songs.push(make("My starting sound", await readSound(), liveKnobs())); store(); say("Connected. Your current sound is saved as a safety copy."); }
+    else say("Connected. Tap a song.");
+  } catch (e) { slot = null; try { d.gatt.disconnect(); } catch (x) {} throw e; }
+  home();
+});
+home();
+</script>
+</body>
+</html>
