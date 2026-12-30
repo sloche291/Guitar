@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guitar settings reader</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0F1F1E;color:#EEF3F0;font:17px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:24px 20px 60px}
+h1{font-size:28px;line-height:1.15;margin:8px 0 6px}
+p{color:#C4D3CF;margin:0 0 16px}
+button{display:block;width:100%;min-height:56px;margin:0 0 12px;border:0;border-radius:14px;background:#F2D9A6;color:#1D1A12;font:600 18px system-ui,sans-serif}
+button.quiet{background:transparent;color:#EEF3F0;border:1px solid #5B7874}
+button:disabled{opacity:.45}
+#status{padding:14px 16px;border-radius:14px;background:#1A302E;color:#EEF3F0;margin:0 0 16px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:9px 4px;border-bottom:1px solid #263B39}
+th{color:#A9BDB8;font-weight:500;font-size:15px}
+textarea{width:100%;box-sizing:border-box;height:150px;margin-top:16px;background:#1A302E;color:#EEF3F0;border:1px solid #5B7874;border-radius:12px;padding:12px;font:14px/1.4 ui-monospace,monospace}
+</style>
+</head>
+<body>
+<main>
+<h1>Guitar settings reader</h1>
+<p>Version 4. Searches for your effect settings. It only asks questions and sends no changes.</p>
+<div id="status" role="status">Close TAG Remote, then tap Connect.</div>
+<button id="connect">Connect to guitar</button>
+<button id="read" disabled>Find effect settings</button>
+<button id="copy" class="quiet" disabled>Copy results</button>
+<table><thead><tr><th>Setting</th><th>Kind</th><th>Value</th></tr></thead><tbody id="rows"></tbody></table>
+<textarea id="out" readonly aria-label="Results" hidden></textarea>
+</main>
+<script>
+"use strict";
+const SERVICE = "03b80e5a-ede8-4b33-a751-6ce34ec4c700";
+const SLOT = "7772e5db-3868-4112-a1a9-f2669d106bf3";
+const $ = (id) => document.getElementById(id);
+const say = (t) => { $("status").textContent = t; };
+let slot = null, counter = 0, incoming = null, waiting = null;
+let version = "", found = [], notes = [], partial = null, wait = 1500, extra = [];
+
+// ---- Message format ----
+const words = (...n) => { const b = new Uint8Array(n.length * 4), v = new DataView(b.buffer); n.forEach((x, i) => v.setUint32(i * 4, x, true)); return b; };
+function encode(raw) {
+  const out = [];
+  for (let i = 0; i < raw.length; i += 7) {
+    let high = 0; const low = [];
+    for (let k = 0; k < 7; k++) { const x = raw[i + k] || 0; if (x & 128) high |= 1 << (6 - k); low.push(x & 127); }
+    out.push(high, ...low);
+  }
+  return out;
+}
+function decode(coded) {
+  const out = [];
+  for (let i = 0; i < coded.length; i += 8) for (let k = 0; k < 7 && i + k + 1 < coded.length; k++) out.push(coded[i + k + 1] | ((coded[i] >> (6 - k)) & 1 ? 128 : 0));
+  return out;
+}
+function frame(payload) {
+  const last = payload.length - 1;
+  const f = [0xF0, 0, 1, 0x0C, 0x27, 0, 0x4D, 0, counter, 0, last >> 4, last & 15, ...encode(payload)];
+  counter = (counter + 1) & 127;
+  return [0x80, ...f, 0x80, 0xF7];
+}
+
+// ---- Bluetooth MIDI ----
+function received(event) {
+  const d = event.target.value; let i = 1;                 // byte 0 is the packet header
+  for (; i < d.byteLength; i++) {
+    const x = d.getUint8(i);
+    if (x === 0xF0) incoming = [];
+    else if (x === 0xF7) { if (incoming) finished(incoming); incoming = null; }
+    else if (x < 128 && incoming) incoming.push(x);        // bytes of 128+ here are timestamps
+  }
+}
+function finished(m) {
+  // m: 00 01 0C 27 00 4D group counter part hi lo data...
+  if (m.length < 12 || m[2] !== 0x0C || m[5] !== 0x4D) return;
+  const p = decode(m.slice(11)).slice(0, m[9] * 16 + m[10] + 1);
+  const word = (i) => (p[i] | p[i + 1] << 8 | p[i + 2] << 16 | p[i + 3] << 24) >>> 0;
+  if (m[8] === 0) {
+    if (p.length < 8 || word(0) !== 1 || m[6] !== 0 || !waiting) {   // something we didn't ask for
+      if (extra.length < 60) extra.push("group " + m[6] + ": " + p.map((x) => x.toString(16).padStart(2, "0")).join(""));
+      return;
+    }
+    partial = { total: word(4), part: 0, data: p.slice(8) };
+  } else {
+    if (!waiting || !partial || m[8] !== ((partial.part + 1) & 127)) return;
+    partial.part = m[8];
+    for (const x of p) partial.data.push(x);
+  }
+  waiting.touch();
+  if (partial.data.length >= partial.total) {
+    const v = new DataView(new Uint8Array(partial.data.slice(0, partial.total)).buffer);
+    partial = null; waiting.done(v);
+  }
+}
+async function ask(op, ...body) {
+  partial = null;
+  const answer = new Promise((ok) => {
+    const me = { timer: 0, done: (v) => { clearTimeout(me.timer); if (waiting === me) waiting = null; ok(v); }, touch: () => { clearTimeout(me.timer); me.timer = setTimeout(() => me.done(null), wait); } };
+    waiting = me; me.touch();
+  });
+  const bytes = [0x80, ...frame(words(op, body.length * 4))];
+  if (body.length) bytes.push(...frame(words(...body)));
+  await slot.writeValueWithoutResponse(new Uint8Array(bytes));
+  return answer;
+}
+// An answer is: status, kind, value
+function reading(v) {
+  if (!v) return { kind: "silent" };
+  if (v.byteLength < 12 || v.getUint32(0, true) !== 0) return { kind: "none" };
+  const t = v.getUint32(4, true);
+  if (t === 4) return { kind: "decimal", value: Number(v.getFloat32(8, true).toPrecision(5)) };
+  return { kind: t === 3 ? "on/off" : t === 2 ? "whole" : "type " + t, value: v.getInt32(8, true) };
+}
+// ---- Buttons ----
+$("connect").onclick = async () => {
+  if (!navigator.bluetooth) { say("This browser can't use Bluetooth. Open this page in the Bluefy app."); return; }
+  try {
+    say("Choose the device that starts with EDITOR TAG3C.");
+    const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    device.addEventListener("gattserverdisconnected", () => { slot = null; $("read").disabled = true; say("Guitar disconnected. Tap Connect."); });
+    say("Connecting…");
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    slot = await service.getCharacteristic(SLOT);
+    await slot.startNotifications();
+    slot.addEventListener("characteristicvaluechanged", received);
+    const v = await ask(1);
+    if (!v) { say("Connected, but the guitar didn't answer. Turn the guitar off and on, then try again."); return; }
+    version = v.getUint32(0, true).toString(16).padStart(8, "0");
+    $("read").disabled = false;
+    say("Connected. Tap Find effect settings.");
+  } catch (e) { say("Couldn't connect: " + e.message); }
+};
+const ALL = 0xFFFFFFFF;
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+// Asks one question per number. Gives up after `limit` unanswered questions in a row.
+async function sweep(title, list, limit, question) {
+  let silent = 0, hits = 0, refused = 0, unanswered = 0;
+  for (const n of list) {
+    if (!slot) throw new Error("the guitar disconnected");
+    const [label, ...body] = question(n), r = reading(await ask(...body));
+    if (r.kind === "silent") { unanswered++; if (++silent >= limit) break; continue; }
+    silent = 0;
+    if (r.kind === "none") { refused++; continue; }
+    hits++; found.push([label, r.kind, r.value]); show();
+  }
+  if (hits || refused) notes.push(title + ": " + hits + " found, " + refused + " refused, " + unanswered + " silent");
+  return hits;
+}
+$("read").onclick = async () => {
+  $("read").disabled = $("connect").disabled = true;
+  found = []; notes = []; extra = []; wait = 1500;
+  try {
+    // Same opening questions as version 2, repeated until the guitar opens up.
+    let open = false, tries = 0;
+    while (!open && tries < 40) {
+      tries++;
+      say("Locked. Try " + tries + " of 40. Switch to TAG Remote until your effects appear, then come back here.");
+      await ask(3);
+      for (const n of [0, 1, 2, 6]) {
+        if (!slot) throw new Error("the guitar disconnected");
+        const k = reading(await ask(9, ALL, n)).kind;
+        if (k !== "silent") { open = true; break; }
+      }
+    }
+    notes.push("lock: " + (open ? "open" : "closed") + " after " + tries + " tries");
+    if (!open) throw new Error("the guitar stayed locked");
+    wait = 700;
+    say("Unlocked. Step 1 of 3…");
+    await sweep("system", range(0, 127), 12, (n) => ["system " + n, 0x0D, n]);
+    say("Step 2 of 3…");
+    await sweep("global", range(0, 60), 12, (n) => ["global " + n, 9, ALL, n]);
+    for (let u = 0; u <= 40; u++) {
+      say("Step 3 of 3: group " + u + " of 40. Found " + found.length + " so far.");
+      await sweep("unit " + u, range(0, 24), 5, (n) => ["unit " + u + " / " + n, 9, u, n]);
+    }
+    say("Finished. Found " + found.length + " settings. Tap Copy results.");
+  } catch (e) { notes.push("stopped: " + e.message); say("Stopped: " + e.message + ". Copy what was found."); }
+  show();
+  $("connect").disabled = false; $("read").disabled = !slot;
+};
+function show() {
+  $("rows").textContent = "";
+  for (const row of found) {
+    const tr = document.createElement("tr");
+    for (const t of row) { const td = document.createElement("td"); td.textContent = t; tr.append(td); }
+    $("rows").append(tr);
+  }
+  $("out").value = ["page 4, version " + version, ...notes, "", ...found.map((f) => f.join(" ")), "", "other messages", ...extra].join("\n");
+  $("out").hidden = false; $("copy").disabled = false;
+}
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("out").value); say("Copied. Paste it in the chat."); }
+  catch (e) { $("out").focus(); $("out").select(); say("Press and hold the text at the bottom, then copy it."); }
+};
+</script>
+</body>
+</html>
