@@ -40,6 +40,11 @@ input[type=range]{width:100%;height:38px;margin:0;accent-color:#F2D9A6}
 input[type=text],textarea{width:100%;padding:12px;border:1px solid #5B7874;border-radius:12px;background:#1A302E}
 input[type=text]{font-size:22px;font-weight:600}
 textarea{height:180px}
+.player{border:1px solid #3C5653;border-radius:18px;padding:14px 16px;margin:0 0 14px}
+.player .title{font-weight:600;overflow-wrap:anywhere;margin-bottom:10px}
+.player select{width:auto}
+.player label{margin:0;display:flex;align-items:center;gap:8px}
+.player input[type=checkbox]{width:24px;height:24px;accent-color:#F2D9A6}
 .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:16px;background:#1A302E;margin-bottom:18px}
 .tabs button{background:transparent}.tabs button[aria-pressed=true]{background:#EEF3F0;color:#0F1F1E}
 .tracks{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
@@ -62,6 +67,12 @@ select{width:100%;min-height:48px;padding:0 12px;border:1px solid #5B7874;border
     <div class="name" id="now">No song yet</div>
     <div class="knobs" id="knobs"></div>
     <div class="small" id="knobhint"></div>
+  </div>
+  <div class="player" id="player" hidden>
+    <div class="title" id="ptitle"></div>
+    <div class="row"><button class="main grow" id="pplay">Play</button><button class="line" id="prestart">Restart</button></div>
+    <div class="row" style="margin-top:12px"><label><input type="checkbox" id="ploop" checked>Repeat</label>
+    <label>Speed <select id="pspeed"><option value="0.5">50%</option><option value="0.7">70%</option><option value="0.8">80%</option><option value="0.9">90%</option><option value="1" selected>100%</option></select></label></div>
   </div>
   <div id="list"></div>
   <div class="stack" style="margin-top:18px">
@@ -92,6 +103,10 @@ select{width:100%;min-height:48px;padding:0 12px;border:1px solid #5B7874;border
   <div id="fx"></div>
   <h2>Loop track</h2>
   <label>Also switch the looper to<select id="songtrack"></select></label>
+  <h2>Backing track</h2>
+  <p class="hint" id="btname" style="margin:0 0 8px"></p>
+  <label>Choose an audio file<input type="file" id="btfile" accept="audio/*,.mp3,.m4a,.aac,.wav" style="display:block;width:100%;margin-top:6px"></label>
+  <button class="bad" id="btremove">Remove backing track</button>
   <p class="hint" id="editstatus" role="status"></p>
   <div class="row"><button class="line grow" id="try">Try on guitar</button><button class="main grow" id="save">Save</button></div>
 </section>
@@ -148,6 +163,39 @@ try { songs = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { songs =
 for (const s of songs) if (s.fixed !== 2) { const k = s.knobs; if (s.name === "My starting sound" && k) s.knobs = [null, k[1], s.fixed === 1 ? k[0] : k[2]]; s.fixed = 2; }
 function store() { try { localStorage.setItem(KEY, JSON.stringify(songs)); return true; } catch (e) { say("Couldn't save on this phone. Use Back up."); return false; } }
 const say = (t) => { $("status").textContent = t; $("editstatus").textContent = t; $("loopstatus").textContent = t; };
+
+// ---- Backing tracks: the audio files stay on this phone ----
+const audio = new Audio(); audio.loop = true;
+let picked, playerSong = null, playerUrl = "";       // picked: undefined = unchanged, null = remove, File = new
+function files(mode, work) {
+  return new Promise((ok, bad) => {
+    const o = indexedDB.open("one-tap-audio", 1);
+    o.onupgradeneeded = () => o.result.createObjectStore("files");
+    o.onerror = () => bad(o.error);
+    o.onsuccess = () => { const tx = o.result.transaction("files", mode), q = work(tx.objectStore("files")); tx.oncomplete = () => { o.result.close(); ok(q.result); }; tx.onerror = tx.onabort = () => { o.result.close(); bad(tx.error || new Error("not enough space")); }; };
+  });
+}
+async function loadPlayer(s) {
+  if (playerSong === s.id && playerUrl && s.audio) return;
+  stopPlayer(); if (!s.audio) return;
+  try {
+    const f = await files("readonly", (x) => x.get(s.id));
+    if (!f) { say("The backing track for “" + s.name + "” isn't on this phone. Add it again in Edit."); return; }
+    playerUrl = URL.createObjectURL(new Blob([f.data], { type: f.type })); playerSong = s.id;
+    audio.src = playerUrl; audio.loop = $("ploop").checked; audio.defaultPlaybackRate = audio.playbackRate = Number($("pspeed").value);
+    $("ptitle").textContent = s.name + ": " + s.audio; $("player").hidden = false;
+  } catch (e) { say("Couldn't open the backing track."); }
+}
+function stopPlayer() { audio.pause(); audio.removeAttribute("src"); if (playerUrl) URL.revokeObjectURL(playerUrl); playerUrl = ""; playerSong = null; $("player").hidden = true; }
+audio.onplay = audio.onpause = audio.onended = () => { $("pplay").textContent = audio.paused ? "Play" : "Pause"; };
+audio.onerror = () => { if (playerUrl) say("This phone can't play that audio file. Try an MP3 or M4A."); };
+$("pplay").onclick = () => { if (audio.paused) audio.play().catch(() => say("Couldn't play it. Tap Play again.")); else audio.pause(); };
+$("prestart").onclick = () => { audio.currentTime = 0; audio.play().catch(() => {}); };
+$("ploop").onchange = () => { audio.loop = $("ploop").checked; };
+$("pspeed").onchange = () => { audio.defaultPlaybackRate = audio.playbackRate = Number($("pspeed").value); };
+function drawBacking() { $("btname").textContent = draft.audio ? draft.audio : "None yet. Use a file saved in the Files app."; $("btremove").hidden = !draft.audio; }
+$("btfile").onchange = () => { const f = $("btfile").files[0]; if (!f) return; if (f.size > 80e6) { $("editstatus").textContent = "That file is over 80 MB. Use an MP3 or M4A."; return; } picked = f; draft.audio = f.name; drawBacking(); };
+$("btremove").onclick = () => { picked = null; draft.audio = ""; $("btfile").value = ""; drawBacking(); };
 
 // ---- Messages ----
 let slot = null, count = [0, 0], incoming = null, waiting = null;
@@ -257,7 +305,7 @@ function home() {
   const now = songs.find((s) => s.id === activeId);
   $("now").textContent = now ? now.name : songs.length ? "Pick a song" : "No song yet";
   $("list").replaceChildren(...songs.map((s) => el("div", { className: "song row" + (s.id === activeId ? " on" : "") },
-    el("button", { className: "go grow", onclick: () => play(s) }, el("b", { textContent: s.name }), el("span", { textContent: summary(s.v) + (s.track ? ". Track " + s.track + ": " + (loopKnown || trackNames[s.track] ? trackLabel(s.track) : "loop") : "") })),
+    el("button", { className: "go grow", onclick: () => play(s) }, el("b", { textContent: s.name }), el("span", { textContent: summary(s.v) + (s.audio ? ". Backing track" : "") + (s.track ? ". Track " + s.track + ": " + (loopKnown || trackNames[s.track] ? trackLabel(s.track) : "loop") : "") })),
     el("button", { className: "line", textContent: "Edit", ariaLabel: "Edit " + s.name, onclick: () => edit(s) }))));
   knobs(); buttons();
 }
@@ -271,18 +319,20 @@ function knobs() {
   $("knobhint").textContent = k && k.some((x) => x != null) ? "Turn the guitar's knobs to the “set to” numbers." : "";
 }
 function play(s) {
-  if (!slot) { say("Tap Connect first."); return; }
+  if (busy) return;
+  const ready = loadPlayer(s);
+  if (!slot) { ready.then(() => { if (playerSong === s.id) say("Backing track ready. Connect the guitar to send the effects too."); }); say("Tap Connect first."); return; }
   job("Sending “" + s.name + "”…", async () => {
     activeId = null; const wrong = await sendSound(s.v);
     if (s.track) await setTrack(s.track);
     activeId = s.id; home();
-    say(wrong.length ? "Sent, but the guitar shows a different value for setting " + wrong.join(", ") + "." : "On your guitar now. Checked." + (s.track ? " Looper is on track " + s.track + "." : ""));
+    say(wrong.length ? "Sent, but the guitar shows a different value for setting " + wrong.join(", ") + "." : "On your guitar now. Checked." + (s.track ? " Looper is on track " + s.track + "." : "") + (playerSong === s.id ? " Backing track ready." : ""));
   });
 }
 function edit(s) {
   draft = JSON.parse(JSON.stringify(s));
   screen("edit");
-  $("name").value = draft.name;
+  $("name").value = draft.name; picked = undefined; $("btfile").value = ""; drawBacking();
   $("songtrack").replaceChildren(el("option", { value: 0, textContent: "Don't change the track" }), ...tracks.map((_, i) => el("option", { value: i + 1, textContent: "Track " + (i + 1) + (loopKnown || trackNames[i + 1] ? ": " + trackLabel(i + 1) : "") })));
   $("songtrack").value = draft.track || 0; $("editstatus").textContent = ""; drawFx(); buttons(); scrollTo(0, 0);
 }
@@ -351,8 +401,16 @@ $("clear").onclick = () => {
 $("tabsongs").onclick = home;
 $("tabloop").onclick = () => { screen("loop"); drawLoop(); if (!slot) say("Go to Songs and tap Connect first."); else if (!busy) job("Reading the looper…", async () => { await readLoop(); say("Tap a track to switch to it."); }); };
 $("try").onclick = () => job("Sending…", async () => { activeId = null; const w = await sendSound(draft.v); say(w.length ? "Sent, but setting " + w.join(", ") + " looks different." : "On your guitar now. Not saved yet."); });
-$("save").onclick = () => { draft.name = $("name").value.trim() || "Untitled"; const i = songs.findIndex((s) => s.id === draft.id); if (i < 0) songs.push(draft); else songs[i] = draft; if (activeId === draft.id) activeId = null; say("Saved. Tap the song to send it."); store(); home(); };
-$("remove").onclick = () => { if (!confirm("Delete “" + draft.name + "”?")) return; songs = songs.filter((s) => s.id !== draft.id); say("Deleted."); store(); home(); };
+$("save").onclick = async () => {
+  if (picked !== undefined) {
+    try {
+      if (picked) { const data = await picked.arrayBuffer(), type = picked.type || "audio/mpeg"; await files("readwrite", (x) => x.put({ data, type }, draft.id)); }
+      else await files("readwrite", (x) => x.delete(draft.id));
+    } catch (e) { $("editstatus").textContent = "Couldn't save the audio on this phone: " + (e && e.message || e) + "."; return; }
+    if (playerSong === draft.id) stopPlayer(); picked = undefined;
+  }
+  draft.name = $("name").value.trim() || "Untitled"; const i = songs.findIndex((s) => s.id === draft.id); if (i < 0) songs.push(draft); else songs[i] = draft; if (activeId === draft.id) activeId = null; say("Saved. Tap the song to send it."); store(); home(); };
+$("remove").onclick = () => { if (!confirm("Delete “" + draft.name + "”?")) return; songs = songs.filter((s) => s.id !== draft.id); if (playerSong === draft.id) stopPlayer(); files("readwrite", (x) => x.delete(draft.id)).catch(() => {}); say("Deleted."); store(); home(); };
 const make = (name, v, k) => ({ fixed: 2, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, v, knobs: k || [null, null, null], track: 0 });
 const liveKnobs = () => FX.map((f) => live[f.knob] === undefined ? null : live[f.knob]);
 $("grab").onclick = () => job("Reading the guitar…", async () => { const s = make("New song", await readSound(), liveKnobs()); say("Name it, then tap Save."); edit(s); });
@@ -387,7 +445,7 @@ let mode = "";
 function text(m) {
   mode = m; screen("text");
   $("texttitle").textContent = m === "paste" ? "Paste settings" : "Back up";
-  $("texthint").textContent = m === "paste" ? "Paste the settings Claude gave you. Anything left out uses a normal starting value." : "Copy this text and keep it in Notes. To restore, paste a backup here and tap Restore.";
+  $("texthint").textContent = m === "paste" ? "Paste the settings Claude gave you. Anything left out uses a normal starting value." : "Copy this text and keep it in Notes. Audio files aren't included, so keep your originals. To restore, paste a backup here and tap Restore.";
   $("textbox").value = m === "paste" ? "" : JSON.stringify({ songs, tracks: trackNames });
   $("textok").textContent = m === "paste" ? "Check and edit" : "Restore from this text"; $("textcopy").hidden = m === "paste"; $("textstatus").textContent = "";
 }
@@ -397,7 +455,7 @@ $("textok").onclick = () => {
   if (mode === "paste") { const r = parse($("textbox").value); if (!r.ok) { $("textstatus").textContent = r.problems.join(". ") || "Add at least one effect line."; return; } edit(r.song); $("editstatus").textContent = r.problems.length ? "Check: " + r.problems.join(". ") : "Looks good. Save it, or try it first."; return; }
   try {
     const all = JSON.parse($("textbox").value), list = Array.isArray(all) ? all : all.songs; if (!Array.isArray(list)) throw 0;
-    const clean = list.map((s) => { const v = blank(); for (const c in v) if (Number.isFinite(s.v[c])) v[c] = clamp(Number(c), s.v[c]); return Object.assign(make(String(s.name), v, Array.isArray(s.knobs) ? [0, 1, 2].map((i) => Number.isFinite(s.knobs[i]) ? s.knobs[i] : null) : null), { track: s.track >= 1 && s.track <= 10 ? Math.round(s.track) : 0 }); });
+    const clean = list.map((s) => { const v = blank(); for (const c in v) if (Number.isFinite(s.v[c])) v[c] = clamp(Number(c), s.v[c]); return Object.assign(make(String(s.name), v, Array.isArray(s.knobs) ? [0, 1, 2].map((i) => Number.isFinite(s.knobs[i]) ? s.knobs[i] : null) : null), { track: s.track >= 1 && s.track <= 10 ? Math.round(s.track) : 0, audio: s.audio ? String(s.audio) : "" }, s.id ? { id: String(s.id) } : {}); });
     if (!confirm("Replace your " + songs.length + " songs with " + clean.length + " from this backup?")) return;
     songs = clean; activeId = null; store();
     if (all.tracks && typeof all.tracks === "object") { trackNames = {}; for (let i = 1; i <= 10; i++) if (all.tracks[i]) trackNames[i] = String(all.tracks[i]); storeNames(); } say("Restored."); home();
