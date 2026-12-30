@@ -85,13 +85,13 @@ const $ = (id) => document.getElementById(id);
 // ---- What each number means. Limits are the ones TAG Remote itself used. ----
 // p: [number, name, lowest, highest, unit, starting value]
 const FX = [
-  { name: "Chorus", type: 0, knob: 15, kinds: [
+  { name: "Chorus", type: 0, knob: 14, kinds: [
     { name: "Double detune", p: [[2, "Cents down", -20, 0, "cents", -4], [1, "Cents up", 0, 20, "cents", 7], [3, "Tone", 2000, 20000, "Hz", 4800]] },
     { name: "4 Voice", p: [[4, "Setting 1", 0, 1, "%", 0.4138], [5, "Setting 2", 100, 1000, "", 559.3], [6, "Voices", 2, 4, "whole", 4], [7, "Setting 4", 0.01, 1.97, "", 0.01]] }] },
   { name: "Delay", type: 8, knob: 13, kinds: [
     { name: "Simple", p: [[9, "Time", 0, 8, "s", 0.35], [10, "Feedback", 0, 1, "%", 0.35], [11, "Low cut", 80, 500, "Hz", 350]] },
     { name: "Analog", p: [[13, "Time", 0, 2.5, "s", 0.35], [15, "Feedback", 0, 1, "%", 0.35], [14, "Bass", 0, 1, "%", 0.63], [16, "Treble", 0, 1, "%", 0.35]] }] },
-  { name: "Reverb", type: 17, knob: 14, kinds: [
+  { name: "Reverb", type: 17, knob: 15, kinds: [
     { name: "Hall", p: [[18, "Decay", 1.5, 20, "s", 3.5], [19, "Tone", 500, 15000, "Hz", 4766], [20, "Predelay", 0, 0.2, "s", 0.041]] },
     { name: "Room", p: [[21, "Decay", 0.6, 3, "s", 2.05], [22, "Tone", 1000, 15000, "Hz", 7678], [23, "Predelay", 0, 0.1, "s", 0.055]] },
     { name: "Plate", p: [[24, "Decay", 0.6, 15, "s", 8.3], [25, "Tone", 1000, 15000, "Hz", 7984], [26, "Predelay", 0, 0.1, "s", 0.1]] }] }
@@ -107,6 +107,8 @@ const show = (p, x) => p[4] === "%" ? Math.round(x * 100) + " %" : p[4] === "Hz"
 const KEY = "one-tap-songs";
 let songs = [], live = {}, activeId = null, draft = null, busy = false;
 try { songs = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { songs = []; }
+// The first version saved chorus and reverb knob positions the wrong way round in the safety copy.
+for (const s of songs) if (!s.fixed) { if (s.name === "My starting sound" && s.knobs) s.knobs.reverse(); s.fixed = 1; }
 function store() { try { localStorage.setItem(KEY, JSON.stringify(songs)); return true; } catch (e) { say("Couldn't save on this phone. Use Back up."); return false; } }
 const say = (t) => { $("status").textContent = t; $("editstatus").textContent = t; };
 
@@ -135,7 +137,10 @@ function finished(m) {
   if (op === 6 && p.length >= 20) { live[v.getUint32(8, true)] = value(v, 12); knobs(); }     // a knob was turned
   if (op === 1 && waiting && waiting.group === m[6]) { const w = waiting; waiting = null; clearTimeout(w.timer); w.ok(v); }
 }
-async function ask(group, op, body) {
+// One question at a time, so the heartbeat never mixes with a song being sent.
+let line = Promise.resolve();
+function ask(group, op, body) { const mine = line.then(() => askNow(group, op, body)); line = mine.catch(() => {}); return mine; }
+async function askNow(group, op, body) {
   if (!slot) throw new Error("The guitar isn't connected.");
   const answer = new Promise((ok) => { const w = { group, ok, timer: 0 }; w.timer = setTimeout(() => { if (waiting === w) { waiting = null; ok(null); } }, 1500); waiting = w; });
   const b = [0x80, ...frame(group, [...word(op), ...word(body ? body.length : 0)])];
@@ -234,7 +239,7 @@ $("cancel").onclick = home;
 $("try").onclick = () => job("Sending…", async () => { activeId = null; const w = await sendSound(draft.v); say(w.length ? "Sent, but setting " + w.join(", ") + " looks different." : "On your guitar now. Not saved yet."); });
 $("save").onclick = () => { draft.name = $("name").value.trim() || "Untitled"; const i = songs.findIndex((s) => s.id === draft.id); if (i < 0) songs.push(draft); else songs[i] = draft; if (activeId === draft.id) activeId = null; say("Saved. Tap the song to send it."); store(); home(); };
 $("remove").onclick = () => { if (!confirm("Delete “" + draft.name + "”?")) return; songs = songs.filter((s) => s.id !== draft.id); say("Deleted."); store(); home(); };
-const make = (name, v, k) => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, v, knobs: k || [null, null, null] });
+const make = (name, v, k) => ({ fixed: 1, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, v, knobs: k || [null, null, null] });
 const liveKnobs = () => FX.map((f) => live[f.knob] === undefined ? null : live[f.knob]);
 $("grab").onclick = () => job("Reading the guitar…", async () => { const s = make("New song", await readSound(), liveKnobs()); say("Name it, then tap Save."); edit(s); });
 
@@ -283,6 +288,24 @@ $("textok").onclick = () => {
   } catch (e) { $("textstatus").textContent = "That doesn't look like a backup."; }
 };
 
+// ---- Heartbeat: TAG Remote sends one every 5 seconds, and the guitar goes quiet without it ----
+let beating = false, missed = 0;
+async function beat() {
+  if (!slot || busy || beating) return;
+  beating = true;
+  try {
+    if (await ask(0, 1)) {
+      if (missed >= 2) say("The guitar is answering again.");
+      missed = 0;
+      for (const f of FX) { if (busy) break; const x = await read(13, f.knob); if (x !== undefined) live[f.knob] = x; }
+      knobs();
+    } else if (++missed === 2) say("The guitar stopped answering. Turn it off and on, then tap Connect.");
+  } catch (e) { missed++; }
+  beating = false;
+}
+setInterval(beat, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) beat(); });
+
 // ---- Connect ----
 $("connect").onclick = () => job("Choose EDITOR TAG3C from the list.", async () => {
   if (slot) { say("Already connected."); return; }
@@ -292,7 +315,7 @@ $("connect").onclick = () => job("Choose EDITOR TAG3C from the list.", async () 
   say("Connecting…");
   const service = await (await d.gatt.connect()).getPrimaryService(SERVICE), c = await service.getCharacteristic(SLOT);
   await c.startNotifications(); c.addEventListener("characteristicvaluechanged", received);
-  slot = c; count = [0, 0];
+  slot = c; count = [0, 0]; missed = 0;
   try {
     // The same three opening messages TAG Remote sends.
     if (!await ask(0, 1)) throw new Error("Connected, but the guitar didn't answer. Turn it off and on, then try again.");
